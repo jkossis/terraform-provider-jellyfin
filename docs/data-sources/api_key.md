@@ -33,10 +33,10 @@ output "found_key_created_at" {
 
 ### Optional
 
-- `access_token` (String, Sensitive) The API key token. Either app_name or access_token must be provided.
-- `app_name` (String) The name of the application. Either app_name or access_token must be provided.
+- `access_token` (String, Sensitive) The API key token. Exactly one of app_name or access_token must be provided.
+- `app_name` (String) The name of the application. Exactly one of app_name or access_token must be provided.
 
 ### Read-Only
 
 - `date_created` (String) The date and time when the API key was created.
-- `id` (String) The unique identifier for this data source (same as access_token).
+- `id` (String) The numeric Jellyfin API key ID.

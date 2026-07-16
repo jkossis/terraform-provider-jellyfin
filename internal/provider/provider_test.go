@@ -4,31 +4,55 @@
 package provider
 
 import (
+	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 )
 
+var requiredAcceptanceEnvVars = []string{
+	jellyfinEndpointEnv,
+	jellyfinUsernameEnv,
+	jellyfinPasswordEnv,
+}
+
 // testAccProtoV6ProviderFactories is used to instantiate a provider during acceptance testing.
 // The factory function is called for each Terraform CLI command to create a provider
 // server that the CLI can connect to and interact with.
 var testAccProtoV6ProviderFactories = map[string]func() (tfprotov6.ProviderServer, error){
-	"jellyfin": providerserver.NewProtocol6WithError(New("test")()),
+	providerTypeName: providerserver.NewProtocol6WithError(New("test")()),
 }
 
 func testAccPreCheck(t *testing.T) {
-	// Verify that required environment variables are set for acceptance tests
-	if v := os.Getenv("JELLYFIN_ENDPOINT"); v == "" {
-		t.Fatal("JELLYFIN_ENDPOINT must be set for acceptance tests")
+	t.Helper()
+
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("TF_ACC must be set to run acceptance tests")
 	}
 
-	if v := os.Getenv("JELLYFIN_USERNAME"); v == "" {
-		t.Fatal("JELLYFIN_USERNAME must be set for acceptance tests")
+	missing := missingAcceptanceEnvVars(os.Getenv)
+	if len(missing) > 0 {
+		t.Fatalf("acceptance tests require environment variables: %s", strings.Join(missing, ", "))
 	}
+}
 
-	if v := os.Getenv("JELLYFIN_PASSWORD"); v == "" {
-		t.Fatal("JELLYFIN_PASSWORD must be set for acceptance tests")
+func missingAcceptanceEnvVars(lookupEnv func(string) string) []string {
+	missing := make([]string, 0, len(requiredAcceptanceEnvVars))
+	for _, envVar := range requiredAcceptanceEnvVars {
+		if lookupEnv(envVar) == "" {
+			missing = append(missing, envVar)
+		}
 	}
+	return missing
+}
+
+func testAccCheckNumericAPIKeyID(value string) error {
+	if _, err := strconv.ParseInt(value, 10, 64); err != nil {
+		return fmt.Errorf("expected numeric Jellyfin API key ID, got %q", value)
+	}
+	return nil
 }

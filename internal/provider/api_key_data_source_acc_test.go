@@ -20,7 +20,7 @@ func TestAccAPIKeyDataSource_byAppName(t *testing.T) {
 				Config: testAccAPIKeyDataSourceConfig_byAppName("test-api-key-datasource-appname"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.jellyfin_api_key.test", "app_name", "test-api-key-datasource-appname"),
-					resource.TestCheckResourceAttrSet("data.jellyfin_api_key.test", "id"),
+					resource.TestCheckResourceAttrWith("data.jellyfin_api_key.test", "id", testAccCheckNumericAPIKeyID),
 					resource.TestCheckResourceAttrSet("data.jellyfin_api_key.test", "access_token"),
 					resource.TestCheckResourceAttrSet("data.jellyfin_api_key.test", "date_created"),
 				),
@@ -91,7 +91,20 @@ func TestAccAPIKeyDataSource_requiresAttribute(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config:      testAccAPIKeyDataSourceConfig_noAttribute(),
-				ExpectError: regexp.MustCompile("Either 'app_name' or 'access_token' must be provided"),
+				ExpectError: regexp.MustCompile("Invalid API Key Selectors"),
+			},
+		},
+	})
+}
+
+func TestAccAPIKeyDataSource_rejectsBothSelectors(t *testing.T) {
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      testAccAPIKeyDataSourceConfig_bothAttributes(),
+				ExpectError: regexp.MustCompile("Invalid API Key Selectors"),
 			},
 		},
 	})
@@ -155,6 +168,15 @@ data "jellyfin_api_key" "test" {
 func testAccAPIKeyDataSourceConfig_noAttribute() string {
 	return `
 data "jellyfin_api_key" "test" {
+}
+`
+}
+
+func testAccAPIKeyDataSourceConfig_bothAttributes() string {
+	return `
+data "jellyfin_api_key" "test" {
+  app_name     = "not-used"
+  access_token = "not-used"
 }
 `
 }

@@ -8,7 +8,8 @@ import (
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
-	"github.com/hashicorp/terraform-plugin-framework/function"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -17,9 +18,16 @@ import (
 	"github.com/jkossis/terraform-provider-jellyfin/internal/client"
 )
 
+const (
+	providerTypeName    = "jellyfin"
+	typeNamePrefix      = providerTypeName
+	jellyfinEndpointEnv = "JELLYFIN_ENDPOINT"
+	jellyfinUsernameEnv = "JELLYFIN_USERNAME"
+	jellyfinPasswordEnv = "JELLYFIN_PASSWORD"
+)
+
 // Ensure JellyfinProvider satisfies various provider interfaces.
 var _ provider.Provider = &JellyfinProvider{}
-var _ provider.ProviderWithFunctions = &JellyfinProvider{}
 
 // JellyfinProvider defines the provider implementation.
 type JellyfinProvider struct {
@@ -36,8 +44,21 @@ type JellyfinProviderModel struct {
 	Password types.String `tfsdk:"password"`
 }
 
+type providerConfig struct {
+	endpoint string
+	username string
+	password string
+}
+
+type providerStringConfigSource struct {
+	value       types.String
+	attribute   string
+	envVar      string
+	displayName string
+}
+
 func (p *JellyfinProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
-	resp.TypeName = "jellyfin"
+	resp.TypeName = providerTypeName
 	resp.Version = p.version
 }
 
@@ -47,15 +68,15 @@ func (p *JellyfinProvider) Schema(ctx context.Context, req provider.SchemaReques
 			"The provider authenticates using username and password credentials.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
-				MarkdownDescription: "The Jellyfin server URL (e.g., http://localhost:8096). Can also be set via the `JELLYFIN_ENDPOINT` environment variable.",
+				MarkdownDescription: "The Jellyfin server URL (e.g., http://localhost:8096). Can also be set via the " + jellyfinEndpointEnv + " environment variable.",
 				Optional:            true,
 			},
 			"username": schema.StringAttribute{
-				MarkdownDescription: "The Jellyfin username for authentication. Can also be set via the `JELLYFIN_USERNAME` environment variable.",
+				MarkdownDescription: "The Jellyfin username for authentication. Can also be set via the " + jellyfinUsernameEnv + " environment variable.",
 				Optional:            true,
 			},
 			"password": schema.StringAttribute{
-				MarkdownDescription: "The Jellyfin password for authentication. Can also be set via the `JELLYFIN_PASSWORD` environment variable.",
+				MarkdownDescription: "The Jellyfin password for authentication. Can also be set via the " + jellyfinPasswordEnv + " environment variable.",
 				Optional:            true,
 				Sensitive:           true,
 			},
@@ -72,56 +93,14 @@ func (p *JellyfinProvider) Configure(ctx context.Context, req provider.Configure
 		return
 	}
 
-	// Check for environment variables if not set in config
-	endpoint := data.Endpoint.ValueString()
-	if endpoint == "" {
-		endpoint = os.Getenv("JELLYFIN_ENDPOINT")
-	}
-
-	username := data.Username.ValueString()
-	if username == "" {
-		username = os.Getenv("JELLYFIN_USERNAME")
-	}
-
-	password := data.Password.ValueString()
-	if password == "" {
-		password = os.Getenv("JELLYFIN_PASSWORD")
-	}
-
-	// Validate required configuration
-	if endpoint == "" {
-		resp.Diagnostics.AddError(
-			"Missing Jellyfin Endpoint",
-			"The provider cannot create the Jellyfin API client as there is a missing or empty value for the Jellyfin endpoint. "+
-				"Set the endpoint value in the configuration or use the JELLYFIN_ENDPOINT environment variable. "+
-				"If either is already set, ensure the value is not empty.",
-		)
-	}
-
-	if username == "" {
-		resp.Diagnostics.AddError(
-			"Missing Jellyfin Username",
-			"The provider cannot create the Jellyfin API client as there is a missing or empty value for the Jellyfin username. "+
-				"Set the username value in the configuration or use the JELLYFIN_USERNAME environment variable. "+
-				"If either is already set, ensure the value is not empty.",
-		)
-	}
-
-	if password == "" {
-		resp.Diagnostics.AddError(
-			"Missing Jellyfin Password",
-			"The provider cannot create the Jellyfin API client as there is a missing or empty value for the Jellyfin password. "+
-				"Set the password value in the configuration or use the JELLYFIN_PASSWORD environment variable. "+
-				"If either is already set, ensure the value is not empty.",
-		)
-	}
+	config, diags := providerConfigFrom(data, os.Getenv)
+	resp.Diagnostics.Append(diags...)
 
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	// Create Jellyfin API client with authentication
-	jellyfinClient, err := client.NewClientWithAuth(ctx, endpoint, username, password)
+	jellyfinClient, err := client.NewClientWithAuth(ctx, config.endpoint, config.username, config.password)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Failed to Authenticate with Jellyfin",
@@ -136,6 +115,67 @@ func (p *JellyfinProvider) Configure(ctx context.Context, req provider.Configure
 	resp.ResourceData = jellyfinClient
 }
 
+func providerConfigFrom(data JellyfinProviderModel, lookupEnv func(string) string) (providerConfig, diag.Diagnostics) {
+	var diags diag.Diagnostics
+
+	config := providerConfig{
+		endpoint: stringConfigValue(providerStringConfigSource{
+			value:       data.Endpoint,
+			attribute:   "endpoint",
+			envVar:      jellyfinEndpointEnv,
+			displayName: "Jellyfin Endpoint",
+		}, lookupEnv, &diags),
+		username: stringConfigValue(providerStringConfigSource{
+			value:       data.Username,
+			attribute:   "username",
+			envVar:      jellyfinUsernameEnv,
+			displayName: "Jellyfin Username",
+		}, lookupEnv, &diags),
+		password: stringConfigValue(providerStringConfigSource{
+			value:       data.Password,
+			attribute:   "password",
+			envVar:      jellyfinPasswordEnv,
+			displayName: "Jellyfin Password",
+		}, lookupEnv, &diags),
+	}
+
+	return config, diags
+}
+
+func stringConfigValue(source providerStringConfigSource, lookupEnv func(string) string, diags *diag.Diagnostics) string {
+	if source.value.IsUnknown() {
+		diags.AddAttributeError(
+			path.Root(source.attribute),
+			"Unknown "+source.displayName,
+			"The "+source.attribute+" provider attribute must be known and nonempty.",
+		)
+		return ""
+	}
+
+	if !source.value.IsNull() {
+		value := source.value.ValueString()
+		if value != "" {
+			return value
+		}
+		addMissingProviderConfigDiagnostic(source, diags)
+		return value
+	}
+
+	value := lookupEnv(source.envVar)
+	if value == "" {
+		addMissingProviderConfigDiagnostic(source, diags)
+	}
+	return value
+}
+
+func addMissingProviderConfigDiagnostic(source providerStringConfigSource, diags *diag.Diagnostics) {
+	diags.AddAttributeError(
+		path.Root(source.attribute),
+		"Missing "+source.displayName,
+		"Set the "+source.attribute+" provider attribute or the "+source.envVar+" environment variable.",
+	)
+}
+
 func (p *JellyfinProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewAPIKeyResource,
@@ -146,10 +186,6 @@ func (p *JellyfinProvider) DataSources(ctx context.Context) []func() datasource.
 	return []func() datasource.DataSource{
 		NewAPIKeyDataSource,
 	}
-}
-
-func (p *JellyfinProvider) Functions(ctx context.Context) []func() function.Function {
-	return []func() function.Function{}
 }
 
 func New(version string) func() provider.Provider {

@@ -47,6 +47,9 @@ func TestAPIKeyResource_Schema(t *testing.T) {
 		if !idAttr.IsComputed() {
 			t.Error("Expected 'id' attribute to be computed")
 		}
+		if idAttr.IsSensitive() {
+			t.Error("Expected 'id' attribute to not be sensitive")
+		}
 	}
 
 	// Check app_name attribute
@@ -85,6 +88,53 @@ func TestAPIKeyResource_Schema(t *testing.T) {
 	// Check schema has a description
 	if resp.Schema.MarkdownDescription == "" {
 		t.Error("Expected schema to have a markdown description")
+	}
+}
+
+func TestAPIKeyResourceModel_usesNumericID(t *testing.T) {
+	data := apiKeyResourceModel(&client.APIKey{
+		Id:          42,
+		AppName:     "test",
+		AccessToken: "secret-token",
+		DateCreated: "2026-07-16T00:00:00Z",
+	})
+
+	if got := data.ID.ValueString(); got != "42" {
+		t.Fatalf("Expected numeric ID 42, got %q", got)
+	}
+	if got := data.AccessToken.ValueString(); got != "secret-token" {
+		t.Fatalf("Expected access token to be retained, got %q", got)
+	}
+}
+
+func TestNumericAPIKeyID(t *testing.T) {
+	testCases := map[string]struct {
+		value string
+		id    int64
+		ok    bool
+	}{
+		"numeric ID":          {value: "42", id: 42, ok: true},
+		"legacy access token": {value: "secret-token", ok: false},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			id, ok := numericAPIKeyID(testCase.value)
+			if id != testCase.id || ok != testCase.ok {
+				t.Fatalf("numericAPIKeyID(%q) = (%d, %t), want (%d, %t)", testCase.value, id, ok, testCase.id, testCase.ok)
+			}
+		})
+	}
+}
+
+func TestAPIKeyResourceImportState_requiresNumericID(t *testing.T) {
+	r := &APIKeyResource{}
+	resp := &resource.ImportStateResponse{}
+
+	r.ImportState(context.Background(), resource.ImportStateRequest{ID: "secret-token"}, resp)
+
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("Expected diagnostic for a token import ID")
 	}
 }
 

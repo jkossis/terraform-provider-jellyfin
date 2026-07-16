@@ -12,6 +12,14 @@ Terraform provider for managing Jellyfin resources via the Jellyfin API. The pro
 ## Example Usage
 
 ```terraform
+terraform {
+  required_providers {
+    jellyfin = {
+      source = "jkossis/jellyfin"
+    }
+  }
+}
+
 provider "jellyfin" {
   endpoint = "https://your-jellyfin-server.com"
   username = "your-username"
@@ -24,6 +32,6 @@ provider "jellyfin" {
 
 ### Optional
 
-- `endpoint` (String) The Jellyfin server URL (e.g., http://localhost:8096). Can also be set via the `JELLYFIN_ENDPOINT` environment variable.
-- `password` (String, Sensitive) The Jellyfin password for authentication. Can also be set via the `JELLYFIN_PASSWORD` environment variable.
-- `username` (String) The Jellyfin username for authentication. Can also be set via the `JELLYFIN_USERNAME` environment variable.
+- `endpoint` (String) The Jellyfin server URL (e.g., http://localhost:8096). Can also be set via the JELLYFIN_ENDPOINT environment variable.
+- `password` (String, Sensitive) The Jellyfin password for authentication. Can also be set via the JELLYFIN_PASSWORD environment variable.
+- `username` (String) The Jellyfin username for authentication. Can also be set via the JELLYFIN_USERNAME environment variable.

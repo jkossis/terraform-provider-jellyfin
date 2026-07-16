@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jkossis/terraform-provider-jellyfin/internal/client"
 )
@@ -46,6 +49,9 @@ func TestAPIKeyDataSource_Schema(t *testing.T) {
 	} else {
 		if !idAttr.IsComputed() {
 			t.Error("Expected 'id' attribute to be computed")
+		}
+		if idAttr.IsSensitive() {
+			t.Error("Expected 'id' attribute to not be sensitive")
 		}
 	}
 
@@ -91,6 +97,93 @@ func TestAPIKeyDataSource_Schema(t *testing.T) {
 	// Check schema has a description
 	if resp.Schema.MarkdownDescription == "" {
 		t.Error("Expected schema to have a markdown description")
+	}
+}
+
+func TestAPIKeyDataSourceSelector(t *testing.T) {
+	testCases := map[string]struct {
+		data     APIKeyDataSourceModel
+		selector string
+		hasError bool
+		paths    []path.Path
+	}{
+		"app name": {
+			data:     APIKeyDataSourceModel{AppName: types.StringValue("app")},
+			selector: "app_name",
+		},
+		"access token": {
+			data:     APIKeyDataSourceModel{AccessToken: types.StringValue("secret-token")},
+			selector: "access_token",
+		},
+		"neither": {
+			data:     APIKeyDataSourceModel{},
+			hasError: true,
+			paths:    []path.Path{path.Root("app_name"), path.Root("access_token")},
+		},
+		"both": {
+			data:     APIKeyDataSourceModel{AppName: types.StringValue("app"), AccessToken: types.StringValue("secret-token")},
+			hasError: true,
+			paths:    []path.Path{path.Root("app_name"), path.Root("access_token")},
+		},
+		"empty app name": {
+			data:     APIKeyDataSourceModel{AppName: types.StringValue("")},
+			hasError: true,
+			paths:    []path.Path{path.Root("app_name")},
+		},
+		"empty access token": {
+			data:     APIKeyDataSourceModel{AccessToken: types.StringValue("")},
+			hasError: true,
+			paths:    []path.Path{path.Root("access_token")},
+		},
+		"empty app name with access token": {
+			data:     APIKeyDataSourceModel{AppName: types.StringValue(""), AccessToken: types.StringValue("secret-token")},
+			hasError: true,
+			paths:    []path.Path{path.Root("app_name")},
+		},
+	}
+
+	for name, testCase := range testCases {
+		t.Run(name, func(t *testing.T) {
+			selector, diags := apiKeyDataSourceSelector(testCase.data)
+			if diags.HasError() != testCase.hasError {
+				t.Fatalf("Expected errors %t, got %v", testCase.hasError, diags)
+			}
+			if selector != testCase.selector {
+				t.Fatalf("Expected selector %q, got %q", testCase.selector, selector)
+			}
+			for _, expectedPath := range testCase.paths {
+				assertDataSourceDiagnosticPath(t, diags, expectedPath)
+			}
+		})
+	}
+}
+
+func assertDataSourceDiagnosticPath(t *testing.T, diagnostics diag.Diagnostics, expected path.Path) {
+	t.Helper()
+
+	for _, diagnostic := range diagnostics {
+		withPath, ok := diagnostic.(diag.DiagnosticWithPath)
+		if ok && withPath.Path().Equal(expected) {
+			return
+		}
+	}
+
+	t.Fatalf("Expected diagnostic path %s, got %v", expected, diagnostics)
+}
+
+func TestAPIKeyDataSourceModel_usesNumericID(t *testing.T) {
+	data := apiKeyDataSourceModel(&client.APIKey{
+		Id:          42,
+		AppName:     "test",
+		AccessToken: "secret-token",
+		DateCreated: "2026-07-16T00:00:00Z",
+	})
+
+	if got := data.ID.ValueString(); got != "42" {
+		t.Fatalf("Expected numeric ID 42, got %q", got)
+	}
+	if got := data.AccessToken.ValueString(); got != "secret-token" {
+		t.Fatalf("Expected access token to be retained, got %q", got)
 	}
 }
 

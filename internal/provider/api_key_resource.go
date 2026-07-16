@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -40,7 +41,7 @@ type APIKeyResourceModel struct {
 }
 
 func (r *APIKeyResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_api_key"
+	resp.TypeName = typeNamePrefix + "_api_key"
 }
 
 func (r *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
@@ -50,7 +51,8 @@ func (r *APIKeyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "The unique identifier for this resource (same as access_token).",
+				Sensitive:           false,
+				MarkdownDescription: "The numeric Jellyfin API key ID. This is also the import ID.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -154,11 +156,17 @@ func (r *APIKeyResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 
-	// Set the resource data using the AccessToken as the terraform resource ID
-	// (Jellyfin API doesn't return a stable Id for API keys)
-	data.ID = types.StringValue(createdKey.AccessToken)
-	data.AccessToken = types.StringValue(createdKey.AccessToken)
-	data.DateCreated = types.StringValue(createdKey.DateCreated)
+	key, err := r.client.GetKeyByID(ctx, createdKey.Id)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read newly created API key: %s", err))
+		return
+	}
+	if key == nil {
+		resp.Diagnostics.AddError("Client Error", "Unable to find the newly created API key")
+		return
+	}
+
+	data = apiKeyResourceModel(key)
 
 	tflog.Trace(ctx, "Created API key resource")
 
@@ -174,10 +182,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	// The ID is the AccessToken
-	accessToken := data.ID.ValueString()
-
-	key, err := r.client.GetKeyByAccessToken(ctx, accessToken)
+	key, err := r.readAPIKey(ctx, data.ID.ValueString())
 
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read API key: %s", err))
@@ -189,11 +194,7 @@ func (r *APIKeyResource) Read(ctx context.Context, req resource.ReadRequest, res
 		return
 	}
 
-	// Update state with key information
-	data.ID = types.StringValue(key.AccessToken)
-	data.AppName = types.StringValue(key.AppName)
-	data.AccessToken = types.StringValue(key.AccessToken)
-	data.DateCreated = types.StringValue(key.DateCreated)
+	data = apiKeyResourceModel(key)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
@@ -226,10 +227,7 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	// The Jellyfin API expects the AccessToken in the delete path, not the Id
 	accessToken := data.AccessToken.ValueString()
 
-	tflog.Debug(ctx, "Deleting API key", map[string]interface{}{
-		"id":           data.ID.ValueString(),
-		"access_token": accessToken,
-	})
+	tflog.Debug(ctx, "Deleting API key", map[string]interface{}{"id": data.ID.ValueString()})
 
 	err := r.client.DeleteKey(ctx, accessToken)
 
@@ -242,5 +240,36 @@ func (r *APIKeyResource) Delete(ctx context.Context, req resource.DeleteRequest,
 }
 
 func (r *APIKeyResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if _, err := strconv.ParseInt(req.ID, 10, 64); err != nil {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("id"),
+			"Invalid API Key Import ID",
+			"Import with the numeric Jellyfin API key ID.",
+		)
+		return
+	}
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+func (r *APIKeyResource) readAPIKey(ctx context.Context, stateID string) (*client.APIKey, error) {
+	if id, ok := numericAPIKeyID(stateID); ok {
+		return r.client.GetKeyByID(ctx, id)
+	}
+
+	// States written before numeric IDs used the sensitive access token as id.
+	return r.client.GetKeyByAccessToken(ctx, stateID)
+}
+
+func numericAPIKeyID(value string) (int64, bool) {
+	id, err := strconv.ParseInt(value, 10, 64)
+	return id, err == nil
+}
+
+func apiKeyResourceModel(key *client.APIKey) APIKeyResourceModel {
+	return APIKeyResourceModel{
+		ID:          types.StringValue(strconv.FormatInt(key.Id, 10)),
+		AppName:     types.StringValue(key.AppName),
+		AccessToken: types.StringValue(key.AccessToken),
+		DateCreated: types.StringValue(key.DateCreated),
+	}
 }

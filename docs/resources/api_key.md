@@ -40,7 +40,7 @@ output "api_key_created_at" {
 
 - `access_token` (String, Sensitive) The API key token used for authentication.
 - `date_created` (String) The date and time when the API key was created.
-- `id` (String) The unique identifier for this resource (same as access_token).
+- `id` (String) The numeric Jellyfin API key ID. This is also the import ID.
 
 ## Import
 
@@ -49,6 +49,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import an existing API key by its access token
-terraform import jellyfin_api_key.example <access_token>
+# Import an existing API key by its numeric Jellyfin API key ID.
+terraform import jellyfin_api_key.example <api_key_id>
 ```

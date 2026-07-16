@@ -20,7 +20,7 @@ func TestAccAPIKeyResource_basic(t *testing.T) {
 				Config: testAccAPIKeyResourceConfig_basic("test-api-key-basic"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("jellyfin_api_key.test", "app_name", "test-api-key-basic"),
-					resource.TestCheckResourceAttrSet("jellyfin_api_key.test", "id"),
+					resource.TestCheckResourceAttrWith("jellyfin_api_key.test", "id", testAccCheckNumericAPIKeyID),
 					resource.TestCheckResourceAttrSet("jellyfin_api_key.test", "access_token"),
 					resource.TestCheckResourceAttrSet("jellyfin_api_key.test", "date_created"),
 				),

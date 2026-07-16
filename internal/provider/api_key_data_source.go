@@ -6,9 +6,12 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strconv"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jkossis/terraform-provider-jellyfin/internal/client"
@@ -35,7 +38,7 @@ type APIKeyDataSourceModel struct {
 }
 
 func (d *APIKeyDataSource) Metadata(ctx context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
-	resp.TypeName = req.ProviderTypeName + "_api_key"
+	resp.TypeName = typeNamePrefix + "_api_key"
 }
 
 func (d *APIKeyDataSource) Schema(ctx context.Context, req datasource.SchemaRequest, resp *datasource.SchemaResponse) {
@@ -45,18 +48,19 @@ func (d *APIKeyDataSource) Schema(ctx context.Context, req datasource.SchemaRequ
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:            true,
-				MarkdownDescription: "The unique identifier for this data source (same as access_token).",
+				Sensitive:           false,
+				MarkdownDescription: "The numeric Jellyfin API key ID.",
 			},
 			"app_name": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
-				MarkdownDescription: "The name of the application. Either app_name or access_token must be provided.",
+				MarkdownDescription: "The name of the application. Exactly one of app_name or access_token must be provided.",
 			},
 			"access_token": schema.StringAttribute{
 				Optional:            true,
 				Computed:            true,
 				Sensitive:           true,
-				MarkdownDescription: "The API key token. Either app_name or access_token must be provided.",
+				MarkdownDescription: "The API key token. Exactly one of app_name or access_token must be provided.",
 			},
 			"date_created": schema.StringAttribute{
 				Computed:            true,
@@ -94,21 +98,16 @@ func (d *APIKeyDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 
-	hasAppName := !data.AppName.IsNull() && !data.AppName.IsUnknown()
-	hasAccessToken := !data.AccessToken.IsNull() && !data.AccessToken.IsUnknown()
-
-	if !hasAppName && !hasAccessToken {
-		resp.Diagnostics.AddError(
-			"Missing Required Attribute",
-			"Either 'app_name' or 'access_token' must be provided to look up an API key.",
-		)
+	selector, diags := apiKeyDataSourceSelector(data)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	var key *client.APIKey
 	var err error
 
-	if hasAccessToken {
+	if selector == "access_token" {
 		key, err = d.client.GetKeyByAccessToken(ctx, data.AccessToken.ValueString())
 	} else {
 		key, err = d.client.FindKeyByAppName(ctx, data.AppName.ValueString())
@@ -127,11 +126,55 @@ func (d *APIKeyDataSource) Read(ctx context.Context, req datasource.ReadRequest,
 		return
 	}
 
-	// Set the data using the AccessToken as the data source ID
-	data.ID = types.StringValue(key.AccessToken)
-	data.AppName = types.StringValue(key.AppName)
-	data.AccessToken = types.StringValue(key.AccessToken)
-	data.DateCreated = types.StringValue(key.DateCreated)
+	data = apiKeyDataSourceModel(key)
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func apiKeyDataSourceSelector(data APIKeyDataSourceModel) (string, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	if stringSelectorEmpty(data.AppName) {
+		diags.AddAttributeError(path.Root("app_name"), "Invalid API Key Selector", "The app_name selector must be nonempty when set.")
+	}
+	if stringSelectorEmpty(data.AccessToken) {
+		diags.AddAttributeError(path.Root("access_token"), "Invalid API Key Selector", "The access_token selector must be nonempty when set.")
+	}
+	if diags.HasError() {
+		return "", diags
+	}
+
+	hasAppName := stringSelectorProvided(data.AppName)
+	hasAccessToken := stringSelectorProvided(data.AccessToken)
+
+	if hasAppName == hasAccessToken {
+		detail := "Set exactly one nonempty selector."
+		if hasAppName {
+			detail = "Only one nonempty selector may be set."
+		}
+		diags.AddAttributeError(path.Root("app_name"), "Invalid API Key Selectors", detail)
+		diags.AddAttributeError(path.Root("access_token"), "Invalid API Key Selectors", detail)
+		return "", diags
+	}
+
+	if hasAppName {
+		return "app_name", diags
+	}
+	return "access_token", diags
+}
+
+func stringSelectorProvided(value types.String) bool {
+	return !value.IsNull() && !value.IsUnknown() && value.ValueString() != ""
+}
+
+func stringSelectorEmpty(value types.String) bool {
+	return !value.IsNull() && !value.IsUnknown() && value.ValueString() == ""
+}
+
+func apiKeyDataSourceModel(key *client.APIKey) APIKeyDataSourceModel {
+	return APIKeyDataSourceModel{
+		ID:          types.StringValue(strconv.FormatInt(key.Id, 10)),
+		AppName:     types.StringValue(key.AppName),
+		AccessToken: types.StringValue(key.AccessToken),
+		DateCreated: types.StringValue(key.DateCreated),
+	}
 }
