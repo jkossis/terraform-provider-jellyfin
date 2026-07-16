@@ -88,17 +88,16 @@ To generate or update documentation, run `make generate`.
 To run the full suite of acceptance tests:
 
 ```shell
-make testacc
+mise run testacc
 ```
 
-Acceptance tests are skipped unless `TF_ACC` is set. They require a running Jellyfin instance and all provider environment variables:
+`mise run testacc` sets `TF_ACC=1`. It requires a running Jellyfin instance and all provider environment variables:
 
 ```shell
-export TF_ACC=1
 export JELLYFIN_ENDPOINT="http://localhost:8096"
 export JELLYFIN_USERNAME="your-username"
 export JELLYFIN_PASSWORD="your-password"
-make testacc
+mise run testacc
 ```
 
 ## License
